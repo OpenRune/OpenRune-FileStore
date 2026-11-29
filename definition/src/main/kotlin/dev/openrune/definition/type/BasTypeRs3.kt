@@ -4,7 +4,7 @@ import dev.openrune.definition.Definition
 import dev.openrune.definition.Rs2Opcode
 import dev.openrune.definition.Rs2OpcodeOrdered
 
-data class BasType(
+data class BasTypeRs3(
     override var id: Int = -1,
     var readyAnim: Int? = null,
     var readyAnimSecondary: Int? = null,

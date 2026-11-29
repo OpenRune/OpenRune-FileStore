@@ -2,13 +2,13 @@ package dev.openrune.definition.codec
 
 import dev.openrune.definition.revisionIsOrAfter
 import dev.openrune.definition.type.BasRandomReadyAnim
-import dev.openrune.definition.type.BasType
+import dev.openrune.definition.type.BasTypeRs3
 import dev.openrune.definition.util.readNullableLargeSmartCorrect
 import dev.openrune.definition.util.readUnsignedShortOrNull
 import dev.openrune.definition.util.writeNullableLargeSmartCorrect
 import io.netty.buffer.ByteBuf
 
-class BasCodec(private val revision: Int) : Rs2OrderedCodec<BasType> {
+class BasCodec(private val revision: Int) : Rs2OrderedCodec<BasTypeRs3> {
 
     private val wideAnims get() = revisionIsOrAfter(revision, 681)
     private val previousReady get() = revisionIsOrAfter(revision, 916)
@@ -20,7 +20,7 @@ class BasCodec(private val revision: Int) : Rs2OrderedCodec<BasType> {
         if (wideAnims) writeNullableLargeSmartCorrect(value) else writeShort(value)
     }
 
-    override fun BasType.read(opcode: Int, buffer: ByteBuf) {
+    override fun BasTypeRs3.read(opcode: Int, buffer: ByteBuf) {
         when (opcode) {
             1 -> {
                 readyAnim = buffer.readAnim()
@@ -113,7 +113,7 @@ class BasCodec(private val revision: Int) : Rs2OrderedCodec<BasType> {
         }
     }
 
-    override fun ByteBuf.writePayload(opcode: Int, occurrence: Int, definition: BasType) {
+    override fun ByteBuf.writePayload(opcode: Int, occurrence: Int, definition: BasTypeRs3) {
         when (opcode) {
             1 -> {
                 writeAnim(definition.readyAnim!!)
@@ -205,5 +205,5 @@ class BasCodec(private val revision: Int) : Rs2OrderedCodec<BasType> {
         }
     }
 
-    override fun createDefinition() = BasType()
+    override fun createDefinition() = BasTypeRs3()
 }

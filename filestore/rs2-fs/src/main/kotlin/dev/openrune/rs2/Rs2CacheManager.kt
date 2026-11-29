@@ -2,7 +2,7 @@ package dev.openrune.rs2
 
 import dev.openrune.Rs2Cache
 import dev.openrune.definition.Definition
-import dev.openrune.definition.type.BasType
+import dev.openrune.definition.type.BasTypeRs3
 import dev.openrune.definition.type.BillboardType
 import dev.openrune.definition.type.EnumType
 import dev.openrune.definition.type.FloorOverlayType
@@ -47,7 +47,7 @@ class Rs2CacheManager(val cache: Rs2Cache) {
     fun headbar(id: Int): HeadbarType? = read(headbars, id)
     fun hitmark(id: Int): HitmarkType? = read(hitmarks, id)
     fun light(id: Int): LightType? = read(lights, id)
-    fun bas(id: Int): BasType? = read(bases, id)
+    fun bas(id: Int): BasTypeRs3? = read(bases, id)
     fun water(id: Int): WaterType? = read(waters, id)
     fun worldArea(id: Int): WorldAreaType? = read(worldAreas, id)
     fun particleEmitter(id: Int): ParticleEmitterType? = read(particleEmitters, id)

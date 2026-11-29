@@ -2,7 +2,7 @@ package dev.openrune.rs2
 
 import com.github.michaelbull.logging.InlineLogger
 import dev.openrune.Rs2Cache
-import dev.openrune.definition.type.BasType
+import dev.openrune.definition.type.BasTypeRs3
 import dev.openrune.definition.type.BillboardType
 import dev.openrune.definition.type.EnumType
 import dev.openrune.definition.type.FloorOverlayType
@@ -47,7 +47,7 @@ class Rs2CacheProvider(private val cache: Rs2Cache) {
     val headbars: MutableMap<Int, HeadbarType> = HashMap()
     val hitmarks: MutableMap<Int, HitmarkType> = HashMap()
     val lights: MutableMap<Int, LightType> = HashMap()
-    val bas: MutableMap<Int, BasType> = HashMap()
+    val bas: MutableMap<Int, BasTypeRs3> = HashMap()
     val waters: MutableMap<Int, WaterType> = HashMap()
     val worldAreas: MutableMap<Int, WorldAreaType> = HashMap()
     val particleEmitters: MutableMap<Int, ParticleEmitterType> = HashMap()

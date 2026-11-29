@@ -1,5 +1,6 @@
 package dev.openrune.cache.tools.incremental
 
+import dev.openrune.cache.CacheDelegate
 import dev.openrune.filesystem.Cache
 import dev.openrune.filesystem.Compression
 import java.util.zip.CRC32
@@ -26,6 +27,19 @@ internal class RecordingCache(private val delegate: Cache) : Cache by delegate {
     override fun write(index: Int, archive: String, data: ByteArray, xteas: IntArray?) {
         delegate.write(index, archive, data, xteas)
         recordOutput(index, delegate.archiveId(index, archive), 0, data)
+    }
+
+    /**
+     * The recorded CRC is the container's, which is what the index's reference table holds, not what
+     * [IncrementalBuild] computes from [data]: a raw sector cannot be read back through the library. So
+     * only [CacheVerification.FINGERPRINT] verifies these units; under OUTPUT_CRC they always look stale.
+     */
+    override fun writeSector(index: Int, archive: Int, sector: ByteArray): Boolean {
+        record?.outputs?.put(
+            CacheTarget(index, archive, 0),
+            CacheDelegate.crc(sector, sector.size - VERSION_TRAILER_SIZE),
+        )
+        return delegate.writeSector(index, archive, sector)
     }
 
     override fun data(index: Int, archive: Int, file: Int, xtea: IntArray?): ByteArray? {
@@ -87,5 +101,7 @@ internal class RecordingCache(private val delegate: Cache) : Cache by delegate {
         }
 
         const val ANY_FILE = -1
+
+        private const val VERSION_TRAILER_SIZE = 2
     }
 }

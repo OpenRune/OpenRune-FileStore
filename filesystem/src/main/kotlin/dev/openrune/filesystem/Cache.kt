@@ -68,6 +68,27 @@ interface Cache {
     fun remove(index: Int, archive: Int): Unit =
         throw UnsupportedOperationException("remove is not supported by ${this::class.simpleName}")
 
+    /**
+     * Stores [sector] (a JS5 container plus its 2-byte version trailer) as the archive's sector without
+     * recompressing it, and gives the reference table entry the container's CRC, the version and the single
+     * file 0 - the way the cache library records a group it compressed itself.
+     *
+     * For copying a group out of a foreign cache whose compression this cache cannot produce (another
+     * revision's LZMA, say) or whose payload must stay byte-exact because something else describes it.
+     * The group is a single file, and reading it back through [data] would try to decompress it, so a
+     * sector written this way is only meant to be served or read through [sector].
+     *
+     * Returns false when the archive already holds exactly this container.
+     */
+    fun writeSector(index: Int, archive: Int, sector: ByteArray): Boolean =
+        throw UnsupportedOperationException("writeSector is not supported by ${this::class.simpleName}")
+
+    /**
+     * Writes one index's pending changes out, releasing the archives it was holding. Lets a task that
+     * writes many archives bound its memory instead of keeping every one until [update].
+     */
+    fun flushIndex(index: Int) {}
+
     fun update(): Boolean
 
     fun close()

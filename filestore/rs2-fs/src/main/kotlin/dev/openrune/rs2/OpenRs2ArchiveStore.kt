@@ -155,15 +155,42 @@ class OpenRs2ArchiveStore(
             if (Files.isRegularFile(path)) return Unpooled.wrappedBuffer(Files.readAllBytes(path))
         }
 
-        val response = send(request, HttpResponse.BodyHandlers.ofByteArray())
-
-        return when (response.statusCode()) {
-            200 -> {
-                cachePath(request.uri())?.let { path -> writeAtomically(path, response.body()) }
-                Unpooled.wrappedBuffer(response.body())
+        // A group the archive does not have (404) is answered at once; everything else is worth another go,
+        // since a request that fails under load would otherwise leave a hole in whatever is being built.
+        var attempt = 1
+        while (true) {
+            val response = try {
+                send(request, HttpResponse.BodyHandlers.ofByteArray())
+            } catch (e: IOException) {
+                if (attempt++ >= ATTEMPTS) throw e
+                backoff(attempt)
+                continue
             }
-            404 -> throw FileNotFoundException("Archive $archive group $group not found for $scope/$id")
-            else -> throw IOException("Unexpected status ${response.statusCode()} fetching archive $archive group $group")
+
+            when (val status = response.statusCode()) {
+                200 -> {
+                    cachePath(request.uri())?.let { path -> writeAtomically(path, response.body()) }
+                    return Unpooled.wrappedBuffer(response.body())
+                }
+
+                404 -> throw FileNotFoundException("Archive $archive group $group not found for $scope/$id")
+
+                else -> {
+                    if (attempt++ >= ATTEMPTS) {
+                        throw IOException("Unexpected status $status fetching archive $archive group $group")
+                    }
+                    backoff(attempt)
+                }
+            }
+        }
+    }
+
+    private fun backoff(attempt: Int) {
+        try {
+            Thread.sleep(BACKOFF_MS * (attempt - 1))
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw IOException("Interrupted retrying a request", e)
         }
     }
 
@@ -204,4 +231,11 @@ class OpenRs2ArchiveStore(
     private fun unsupported(): Nothing =
         throw UnsupportedOperationException("OpenRs2ArchiveStore is a selective, read-only store")
 
+    private companion object {
+        /** Tries per request; a 404 is never retried. */
+        const val ATTEMPTS = 3
+
+        /** Waited before retry n, multiplied by how many have failed. */
+        const val BACKOFF_MS = 250L
+    }
 }

@@ -1,9 +1,23 @@
 package dev.openrune.cache.tools.tasks.impl.rs2
 
+import dev.openrune.cache.tools.TaskPriority
 import dev.openrune.filesystem.Cache
 import dev.openrune.filesystem.Compression
 
-enum class Rs2Payload { FILES, CONTAINER }
+/**
+ * What a rule copies out of a group.
+ *
+ * - [FILES] reads each file and writes it back through the target's own compression: the target holds the
+ *   same files, repacked.
+ * - [CONTAINER] writes the source container as the target group's file 0, so the target compresses it again
+ *   and a reader decodes twice.
+ * - [RAW] copies the container into the target's archive sector byte for byte
+ *   ([dev.openrune.filesystem.Cache.writeSector]). Nothing is decoded or recompressed, so a group survives a
+ *   compression the target cannot produce, and CRCs or file splits something else already describes still
+ *   match. The group becomes a single file and can only be read back through
+ *   [dev.openrune.filesystem.Cache.sector].
+ */
+enum class Rs2Payload { FILES, CONTAINER, RAW }
 
 sealed interface Rs2TransferRule {
 
@@ -19,9 +33,15 @@ sealed interface Rs2TransferRule {
 
     fun expand(from: Cache, targetIndex: Int): List<Rs2Copy>
 
+    /** Whether the source holds what this rule reads. A rule whose source is absent is skipped, not an error. */
+    fun sourcePresent(from: Cache): Boolean = from.exists(sourceIndex)
+
     companion object {
         const val NEXT_FREE = -1
         const val INDEX_FLOOR = 30
+
+        /** The archive set, whose archives are the other indices' reference tables. */
+        const val REFERENCE_TABLE_INDEX = 255
     }
 
     data class Index(
@@ -53,6 +73,10 @@ sealed interface Rs2TransferRule {
             when (payload) {
                 Rs2Payload.CONTAINER -> listOf(
                     Rs2Copy.Container(sourceIndex, sourceArchive, targetIndex, targetArchive, 0),
+                )
+
+                Rs2Payload.RAW -> listOf(
+                    Rs2Copy.Sector(sourceIndex, sourceArchive, targetIndex, targetArchive),
                 )
 
                 Rs2Payload.FILES -> from.files(sourceIndex, sourceArchive).map { sourceFile ->
@@ -137,9 +161,18 @@ sealed interface Rs2TransferRule {
         override fun signature() =
             "group|$sourceIndex:$sourceArchive:$sourceFile|$targetIndex:$targetArchive:$targetFile|$payload"
 
+        // reading one index's reference table out of the archive set: it is there only if that index is
+        override fun sourcePresent(from: Cache): Boolean =
+            from.exists(sourceIndex) &&
+                (sourceIndex != REFERENCE_TABLE_INDEX || from.exists(sourceArchive))
+
         override fun expand(from: Cache, targetIndex: Int): List<Rs2Copy> = when (payload) {
             Rs2Payload.CONTAINER -> listOf(
                 Rs2Copy.Container(sourceIndex, sourceArchive, targetIndex, targetArchive, targetFile),
+            )
+
+            Rs2Payload.RAW -> listOf(
+                Rs2Copy.Sector(sourceIndex, sourceArchive, targetIndex, targetArchive),
             )
 
             Rs2Payload.FILES -> listOf(
@@ -272,5 +305,9 @@ class Rs2TransferSpec internal constructor() {
     internal fun build(): List<Rs2TransferRule> = rules.toList()
 }
 
-fun rs2Transfer(source: Rs2Source, spec: Rs2TransferSpec.() -> Unit): Rs2Transfer =
-    Rs2Transfer(source, Rs2TransferSpec().apply(spec).build())
+fun rs2Transfer(
+    source: Rs2Source,
+    readAhead: Int = 0,
+    priority: TaskPriority = TaskPriority.NORMAL,
+    spec: Rs2TransferSpec.() -> Unit,
+): Rs2Transfer = Rs2Transfer(source, Rs2TransferSpec().apply(spec).build(), readAhead, priority)

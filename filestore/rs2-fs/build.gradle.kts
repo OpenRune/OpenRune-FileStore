@@ -1,6 +1,8 @@
 dependencies {
     implementation(project(":definition"))
     implementation(project(":definition:rs2"))
+    // Rs2StoreCache serves an openrs2 cache through the filesystem module's Cache
+    api(project(":filesystem"))
     implementation("org.openrs2:openrs2-cache:0.1.0")
     implementation("org.openrs2:openrs2-cache-550:0.1.0")
     implementation("com.google.code.gson:gson:2.10.1")

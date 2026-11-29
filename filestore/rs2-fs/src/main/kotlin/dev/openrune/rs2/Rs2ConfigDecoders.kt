@@ -24,7 +24,7 @@ import dev.openrune.definition.codec.Rs2VarBitCodec
 import dev.openrune.definition.codec.Rs2VarClientCodec
 import dev.openrune.definition.codec.WaterCodec
 import dev.openrune.definition.codec.WorldAreaCodec
-import dev.openrune.definition.type.BasType
+import dev.openrune.definition.type.BasTypeRs3
 import dev.openrune.definition.type.BillboardType
 import dev.openrune.definition.type.EnumType
 import dev.openrune.definition.type.FloorOverlayType
@@ -121,7 +121,7 @@ class Rs2LightDecoder : Rs2ConfigDecoder<LightType>(Rs2ConfigLocation.LIGHT) {
     override fun codecFor(build: Int) = LightCodec()
 }
 
-class Rs2BasDecoder : Rs2ConfigDecoder<BasType>(Rs2ConfigLocation.BAS) {
+class Rs2BasDecoder : Rs2ConfigDecoder<BasTypeRs3>(Rs2ConfigLocation.BAS) {
     override fun codecFor(build: Int) = BasCodec(build)
 }
 

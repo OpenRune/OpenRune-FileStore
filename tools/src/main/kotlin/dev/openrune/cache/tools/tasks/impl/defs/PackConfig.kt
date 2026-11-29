@@ -223,16 +223,31 @@ class PackConfig(
         // repacked, which on a server cache is every build.
         val varpPresent = RecordingCache.unrecorded(cache) { cache.data(CONFIGS, VARPLAYER, varpId) } != null
 
-        if (!varpPresent) {
-            val configHint = when {
-                varpServerOnly == true -> " (varp is marked isServerOnly and was not packed on this pass)"
-                varpServerOnly == false -> " (varp config exists but was not found in cache after packing varps)"
-                else -> ""
-            }
-            error(
-                "Varbit ${varbit.id} in ${entry.fileName} references varp $varpId which does not exist in cache$configHint",
-            )
+        if (varpPresent) {
+            return
         }
+
+        // A varp this directory does not configure can still be packed by another config directory's task,
+        // which on a cache that does not hold it yet may run after this one. The varbit's bytes do not
+        // depend on the varp, so packing it is safe and the cache is right once that task has run, while
+        // refusing drops the varbit for the whole build. Only a varp this directory owns and did not pack
+        // is an error.
+        if (varpConfigById[varpId] == null) {
+            logger.warn {
+                "Varbit ${varbit.id} in ${entry.fileName} references varp $varpId, which is neither in the " +
+                    "cache nor configured here - another config directory has to pack it"
+            }
+            return
+        }
+
+        val configHint = if (varpServerOnly == true) {
+            " (varp is marked isServerOnly and was not packed on this pass)"
+        } else {
+            " (varp config exists but was not found in cache after packing varps)"
+        }
+        error(
+            "Varbit ${varbit.id} in ${entry.fileName} references varp $varpId which does not exist in cache$configHint",
+        )
     }
 
     private fun <T : Definition> packDefinition(
