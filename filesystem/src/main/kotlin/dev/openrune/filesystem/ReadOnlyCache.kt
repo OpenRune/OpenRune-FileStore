@@ -293,6 +293,11 @@ abstract class ReadOnlyCache(
 
         private fun ByteBuffer.readUnsignedMedium() = (readUnsignedByte() shl 16) or (readUnsignedByte() shl 8) or readUnsignedByte()
 
+        /**
+         * The index table's own smart: unlike the one configs use, 32767 is a count or an id delta like
+         * any other and not the null sentinel. Reading it as null gave -1 and corrupted every id after it;
+         * the writer ([com.displee.cache.index.ReferenceTable]) has always emitted the plain form.
+         */
         private fun ByteBuffer.readBigSmart(): Int {
             val peek = readByte()
             return if (peek < 0) {

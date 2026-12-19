@@ -229,8 +229,10 @@ class ZwyzCommandTable private constructor(
          * project so a bundle built before the rename does not have to be rebuilt.
          */
         internal val DUMP_ALIASES: Map<String, Set<String>> = mapOf(
-            // Renamed in 242. zwyz master still publishes only seq_prefetch (3189), while the dumps
-            // call it preload_keyframeset; same opcode and the same (seq) signature.
+            // Renamed in 242. zwyz master now publishes preload_keyframeset for 3189, so a package built
+            // from it declares both spellings on its own ([Resolved.withAliases] recovers seq_prefetch from
+            // the revision-era tables). Kept for the bundles built while master still said seq_prefetch,
+            // which [Cs2DumpFixups] repairs on extraction; same opcode and the same (seq) signature.
             "seq_prefetch" to setOf("preload_keyframeset"),
         )
 

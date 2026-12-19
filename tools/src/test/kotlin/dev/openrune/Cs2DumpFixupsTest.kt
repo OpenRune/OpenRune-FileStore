@@ -7,11 +7,10 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
 /**
- * 242 started using the client's numbered string substitution slots (`bond_main_init`,
- * `[proc,script1277]`). Neptune's `Tag` fragment knows `str` but not `str0`, and `STRING_TAG`'s
- * value cannot contain `<`, so with `stringTemplates` on from 240 the `<` falls through to
- * `STRING_EXPR_START` and the parse fails. `\<` is the grammar's literal-`<` escape and compiles to
- * a bare `<`, so escaping is safe.
+ * 243 started naming scripts with a leading `$` (`[clientscript,$pet_insurance_pets]`), which Neptune
+ * cannot write at all: `IDENTIFIER` is `[a-zA-Z0-9_.:]+` and `$` is its own token, so the declaration
+ * does not parse. The name is a debug name the compiled script does not carry, so dropping the `$` on
+ * both the declaration and its callers leaves the emitted bytecode unchanged.
  */
 class Cs2DumpFixupsTest {
 
@@ -79,57 +78,79 @@ class Cs2DumpFixupsTest {
 
     private fun script(root: File, name: String) = File(root, "script/$name").readText()
 
-    @Test
-    fun `escapes numbered string slots`() {
-        val name = "[clientscript,bond_main_init].cs2"
+    /** A package holding one `$`-named script plus the caller that reaches it by hook string. */
+    private fun withDollarScript(symbolLines: String = "6139\t[clientscript,${'$'}pet_insurance_pets_op]\n"): File {
         val root = pkg(
-            name to """
-                [clientscript,bond_main_init]
-                def_string ${'$'}string0 = "<str0=<${'$'}string1>><br>You have <col=ffffff><str0>@or4@ bonds.";
-            """.trimIndent()
+            "[clientscript,${'$'}pet_insurance_pets_op].cs2" to
+                "[clientscript,${'$'}pet_insurance_pets_op](int ${'$'}int0)\nmes(\"hi\");\n",
+            "[proc,pet_insurance_draw_pets].cs2" to
+                "[proc,pet_insurance_draw_pets]\ncc_setonop(\"${'$'}pet_insurance_pets_op(event_op)\");\n",
         )
-
-        Cs2DumpFixups.apply(root)
-
-        val text = script(root, name)
-        assertEquals(true, text.contains("""\<str0=""")) { "slot assignment should be escaped: $text" }
-        assertEquals(true, text.contains("""\<str0>""")) { "slot read should be escaped: $text" }
-        // The valid tag alongside them is left alone.
-        assertEquals(true, text.contains("<col=ffffff>")) { "valid tag should be untouched: $text" }
+        File(root, "symbols").mkdirs()
+        File(root, "symbols/clientscript.sym").writeText(symbolLines)
+        return root
     }
 
     @Test
-    fun `leaves valid str tags alone`() {
+    fun `renames a script whose name starts with a dollar`() {
+        val root = withDollarScript()
+
+        Cs2DumpFixups.apply(root)
+
+        val renamed = File(root, "script/[clientscript,pet_insurance_pets_op].cs2")
+        assertEquals(true, renamed.isFile) { "renamed file should exist" }
+        assertEquals(false, File(root, "script/[clientscript,${'$'}pet_insurance_pets_op].cs2").exists()) {
+            "the dollar-named file should be gone"
+        }
+        assertEquals(true, renamed.readText().startsWith("[clientscript,pet_insurance_pets_op](")) { renamed.readText() }
+
+        // The hook string that reaches it has to follow, or Neptune resolves neither side.
+        val caller = script(root, "[proc,pet_insurance_draw_pets].cs2")
+        assertEquals(true, caller.contains("""cc_setonop("pet_insurance_pets_op(event_op)")""")) { caller }
+
+        val symbols = File(root, "symbols/clientscript.sym").readText()
+        assertEquals("6139\t[clientscript,pet_insurance_pets_op]\n", symbols)
+    }
+
+    @Test
+    fun `dollar rename is idempotent across installs`() {
+        val root = withDollarScript()
+
+        Cs2DumpFixups.apply(root)
+        val once = script(root, "[clientscript,pet_insurance_pets_op].cs2")
+        val symbolsOnce = File(root, "symbols/clientscript.sym").readText()
+        Cs2DumpFixups.apply(root)
+
+        assertEquals(once, script(root, "[clientscript,pet_insurance_pets_op].cs2"))
+        assertEquals(symbolsOnce, File(root, "symbols/clientscript.sym").readText())
+    }
+
+    @Test
+    fun `leaves a dollar name alone when the plain spelling is taken`() {
+        val root = withDollarScript(
+            "6139\t[clientscript,${'$'}pet_insurance_pets_op]\n6140\t[clientscript,pet_insurance_pets_op]\n"
+        )
+        val original = script(root, "[clientscript,${'$'}pet_insurance_pets_op].cs2")
+
+        Cs2DumpFixups.apply(root)
+
+        // Nothing here can tell which of the two a caller meant, so neither side is touched.
+        assertEquals(original, script(root, "[clientscript,${'$'}pet_insurance_pets_op].cs2"))
+        assertEquals(false, File(root, "script/[clientscript,pet_insurance_pets_op].cs2").exists())
+    }
+
+    @Test
+    fun `leaves a package without dollar names alone`() {
         val name = "[clientscript,plain].cs2"
         val body = """
             [clientscript,plain]
-            def_string ${'$'}s = "<str>bare</str> and <col=ff0000>red</col>";
+            def_string ${'$'}s = "<str0=<${'$'}v>><str12=x> and <col=ff0000>red</col>";
         """.trimIndent()
 
         val root = pkg(name to body)
         Cs2DumpFixups.apply(root)
 
+        // Numbered string slots used to be escaped here; Neptune parses them since the 0.0.9 merge.
         assertEquals(body, script(root, name))
-    }
-
-    @Test
-    fun `is idempotent across installs`() {
-        val name = "[clientscript,bond_main_init].cs2"
-        val root = pkg(
-            name to """
-                [clientscript,bond_main_init]
-                def_string ${'$'}s = "<str0=<${'$'}v>><str12=x>";
-            """.trimIndent()
-        )
-
-        Cs2DumpFixups.apply(root)
-        val once = script(root, name)
-        Cs2DumpFixups.apply(root)
-        val twice = script(root, name)
-
-        assertEquals(once, twice) { "a second install must not double-escape" }
-        assertEquals(true, once.contains("""\<str0=""")) { once }
-        assertEquals(true, once.contains("""\<str12=""")) { once }
-        assertEquals(false, once.contains("""\\<""")) { "no double backslash: $once" }
     }
 }

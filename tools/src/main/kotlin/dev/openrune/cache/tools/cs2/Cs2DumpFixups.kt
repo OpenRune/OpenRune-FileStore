@@ -6,7 +6,7 @@ import java.io.File
 /**
  * Repairs the inconsistencies a freshly unpacked bundle can carry, in place.
  *
- * Both come from the dump and its command tables being generated independently:
+ * Most come from the dump and its command tables being generated independently:
  * - A script only ever reached through `~name` can arrive declared `[clientscript,name]`, because the
  *   decompiler takes the name from `clientscript.sym` and the trigger from the cache. Neptune then
  *   resolves neither the declaration nor its callers, so the script is retyped to `[proc,name]` and
@@ -14,6 +14,8 @@ import java.io.File
  * - A `.command` call can have no dotted declaration in the prelude, which only carries the variants
  *   [ZwyzCommandTable.hasSecondary] knows about. The bare declaration is copied with the dot added;
  *   both forms share one opcode, so the signature is unchanged.
+ * - A script whose Jagex name starts with `$` is renamed, because that name cannot be written in
+ *   Neptune at all; see [renameDollarScripts].
  *
  * Applied after extraction rather than when bundles are built: a bundle is built from whatever dump
  * was current then and is not rebuilt when a later dump corrects itself.
@@ -23,11 +25,12 @@ internal object Cs2DumpFixups {
     private val logger = InlineLogger()
 
     private val CLIENTSCRIPT_FILE = Regex("""^\[clientscript,(.+)]\.cs2$""")
+    private val DOLLAR_SCRIPT_FILE = Regex("""^\[([a-z0-9_]+),\${'$'}([A-Za-z0-9_]+)]\.cs2$""")
+    private val DOLLAR_SYMBOL_NAME = Regex("""^\[([a-z0-9_]+),\${'$'}([A-Za-z0-9_]+)]$""")
     private val PROC_CALL = Regex("""~([A-Za-z0-9_]+)""")
     private val QUOTED_NAME = Regex(""""([A-Za-z0-9_]+)""")
     private val DOTTED_CALL = Regex("""(?<![A-Za-z0-9_${'$'}%^.])\.([a-z][a-z0-9_]*)""")
     private val COMMAND_DECL = Regex("""^\[command,([^]]+)]""")
-    private val STRING_SLOT = Regex("""(?<!\\)<(str[0-9]+)""")
 
     fun apply(root: File) {
         val scripts = File(root, "script")
@@ -35,10 +38,10 @@ internal object Cs2DumpFixups {
             .orEmpty()
         if (scripts.isEmpty()) return
 
-        // Escaping writes the scripts, so it has to produce the text the later fixups work from:
+        // Renaming writes the scripts, so it has to produce the text the later fixups work from:
         // retypeProcs copies a script's source to a renamed file and would otherwise write back the
-        // unescaped version it was handed.
-        val sources = escapeStringSlots(scripts.associateWith { it.readText() })
+        // version it was handed. It also keys off the declarations and file names this renames.
+        val sources = renameDollarScripts(root, scripts.associateWith { it.readText() })
         retypeProcs(root, sources)
         // Before the dotted pass, which re-reads the prelude and so picks up anything added here.
         declareRenamedCommands(root, File(root, ".prelude"))
@@ -99,32 +102,71 @@ internal object Cs2DumpFixups {
     }
 
     /**
-     * Escapes the literal `<` of the client's numbered string substitution slots, `<str0=...>` and
-     * `<str0>`.
+     * Drops the leading `$` from the scripts Jagex names that way (`[clientscript,$pet_insurance_pets]`,
+     * `[clientscript,$fsw_optout_back]`), renaming the file, its declaration, `clientscript.sym` and every
+     * reference in the dump.
      *
-     * Neptune's `Tag` fragment knows `str` but not the numbered variants, and `STRING_TAG`'s value
-     * part is `~('<' | '>')+` so it cannot hold an interpolation either way. From 242 — where
-     * `stringTemplates` is on and `bond_main_init` started using `"<str0=<$string1>>"` — the `<`
-     * falls through to `STRING_EXPR_START` and the parse fails on the `=`. `\<` is the grammar's
-     * own literal-`<` escape and compiles to a bare `<`, so the emitted string is byte for byte
-     * what it was.
+     * `$` starts a local variable in Neptune's grammar, so such a declaration does not parse at all; the
+     * names first reached the dumps in 243, after zwyz allowed `$` in a script signature name. The name is
+     * a debug name the compiled script does not carry, and these scripts are reached by hook string
+     * (`cc_setonop("$fsw_optout_back")`), so renaming both sides leaves the emitted bytecode unchanged.
      *
-     * Idempotent: the lookbehind skips a slot that has already been escaped, which matters because
-     * this runs on every install.
+     * A name whose `$`-less spelling is already taken is left alone rather than merged into it; that has
+     * not happened yet, and nothing here can tell which of the two a caller meant.
      */
-    private fun escapeStringSlots(sources: Map<File, String>): Map<File, String> {
-        var patched = 0
-        val escaped = sources.mapValues { (file, text) ->
-            val updated = STRING_SLOT.replace(text) { """\<""" + it.groupValues[1] }
-            if (updated == text) return@mapValues text
-            file.writeText(updated)
-            patched++
-            updated
+    private fun renameDollarScripts(root: File, sources: Map<File, String>): Map<File, String> {
+        val symbols = File(root, "symbols/clientscript.sym")
+        val symbolLines = if (symbols.isFile) symbols.readLines() else emptyList()
+        val symbolNames = symbolLines.mapTo(HashSet()) { it.substringAfter('\t', "") }
+
+        // Both sides can carry a name the other does not: a script with no symbol line keeps its file
+        // name, and a symbol with no script is still a name Neptune resolves hook strings against.
+        val candidates = HashSet<Pair<String, String>>()
+        sources.keys.forEach { file ->
+            DOLLAR_SCRIPT_FILE.matchEntire(file.name)?.destructured?.let { (trigger, name) -> candidates += trigger to name }
         }
-        if (patched > 0) {
-            logger.info { "Cs2DumpFixups: escaped numbered string slots in $patched script(s)" }
+        symbolNames.forEach { symbol ->
+            DOLLAR_SYMBOL_NAME.matchEntire(symbol)?.destructured?.let { (trigger, name) -> candidates += trigger to name }
         }
-        return escaped
+        val renamed = candidates.filter { (trigger, name) -> "[$trigger,$name]" !in symbolNames }
+        if (renamed.isEmpty()) return sources
+
+        val updated = LinkedHashMap(sources)
+        for ((trigger, name) in renamed) {
+            val file = File(root, "script/[$trigger,${'$'}$name].cs2")
+            val text = updated.remove(file) ?: continue
+            updated[File(file.parentFile, "[$trigger,$name].cs2")] =
+                text.replaceFirst("[$trigger,${'$'}$name]", "[$trigger,$name]")
+            file.delete()
+        }
+
+        // One pass over every script: a renamed name can be referenced from anywhere, and the longest
+        // match is tried first so `$x_op` is not read as `$x` followed by `_op`.
+        val references = Regex(
+            renamed.map { it.second }.sortedByDescending { it.length }
+                .joinToString("|", prefix = """\${'$'}(""", postfix = """)\b""") { Regex.escape(it) }
+        )
+        for (entry in updated.entries) {
+            val next = references.replace(entry.value) { it.groupValues[1] }
+            // The renamed files are new on disk, so they are written whether their body changed or not.
+            if (next != entry.value || !entry.key.exists()) {
+                entry.setValue(next)
+                entry.key.writeText(next)
+            }
+        }
+
+        if (symbolLines.isNotEmpty()) {
+            val wanted = renamed.mapTo(HashSet()) { (trigger, name) -> "[$trigger,${'$'}$name]" }
+            symbols.writeText(
+                symbolLines.joinToString("\n", postfix = "\n") { line ->
+                    val symbol = line.substringAfter('\t', "")
+                    if (symbol in wanted) line.replace(symbol, symbol.replaceFirst(",${'$'}", ",")) else line
+                }
+            )
+        }
+
+        logger.info { "Cs2DumpFixups: renamed ${renamed.size} script(s) whose name started with $: ${renamed.joinToString { it.second }}" }
+        return updated
     }
 
     private fun retypeProcs(root: File, sources: Map<File, String>) {

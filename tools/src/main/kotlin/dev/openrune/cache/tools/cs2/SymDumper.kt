@@ -5,6 +5,7 @@ import dev.openrune.cache.BUGTEMPLATE
 import dev.openrune.cache.CATEGORY
 import dev.openrune.cache.CONFIGS
 import dev.openrune.cache.MODELS
+import dev.openrune.cache.MUSIC_TRACKS
 import dev.openrune.cache.SOUNDEFFECTS
 import dev.openrune.cache.STRINGVECTOR
 import dev.openrune.cache.STRUCT
@@ -48,6 +49,7 @@ class SymDumper {
             "gamevals" to { dumpSimpleGameValSyms(basePath, cache, rev) },
             "varbits" to { dumpVarbits(basePath, cache, rev) },
             "archives" to { dumpArchiveIndexSyms(basePath, cache) },
+            "sounds" to { dumpSounds(basePath, cache, rev) },
             "interfaces" to { dumpInterfaces(basePath, cache, rev) },
             "dbtables" to { dumpDbTables(basePath, cache) },
             "sprites" to { dumpSprites(basePath, cache, rev) },
@@ -89,7 +91,42 @@ class SymDumper {
         symDumperArchiveOnly(basePath, "bugtemplate", cache, CONFIGS, BUGTEMPLATE)
         symDumperArchiveOnly(basePath, "stringvector", cache, CONFIGS, STRINGVECTOR)
         symDumperArchiveOnly(basePath, "struct", cache, CONFIGS, STRUCT)
-        symDumperArchiveOnly(basePath, "synth", cache, SOUNDEFFECTS)
+    }
+
+    /**
+     * `synth.sym` and `midi.sym` from the cache's own sound gamevals.
+     *
+     * 242 split the one sound gameval group into sfx (16) / midi (17) / jingle (18) / ambient (19);
+     * `jingle` comes across with [GameValGroupTypes.SOUNDTYPES], which resolves to the new group on its
+     * own, but sfx and midi had no gamevals at all before that. `synth.sym` was therefore an archive
+     * listing naming every id `synth_<id>`, which is what the dumps of those revisions call them too — so
+     * that stays the fallback, both for an older cache and for an id the gamevals skip.
+     *
+     * From 243 the dumps use the real names (`sound_synth(interface_select1, ...)`), so without this the
+     * whole revision fails to compile on `synth_<id>`.
+     *
+     * `midi.sym` ships in the bundle with the names the dump carries, which come from these same
+     * gamevals, so it is only rewritten when the cache actually has them; a cache that renumbers midis
+     * then gets its own ids rather than the dump's.
+     *
+     * `ambientsound` is left out on purpose: no command takes one and Neptune registers no loader for it,
+     * so the file would never be read.
+     */
+    private fun dumpSounds(basePath: File, cache: Cache, rev: Int) {
+        val synths = GameValHandler.readGameVal(GameValGroupTypes.SYNTHTYPES, cache, rev)
+        writeSymLines(
+            basePath,
+            "synth.sym",
+            cache.archives(SOUNDEFFECTS).map { id -> "$id\t${synths.lookup(id)?.name ?: "synth_$id"}" },
+        )
+
+        val midis = GameValHandler.readGameVal(GameValGroupTypes.MIDITYPES, cache, rev)
+        if (midis.isEmpty()) return
+        writeSymLines(
+            basePath,
+            "midi.sym",
+            cache.archives(MUSIC_TRACKS).map { id -> "$id\t${midis.lookup(id)?.name ?: "midi_$id"}" },
+        )
     }
 
     private fun dumpVarClan(basePath: File, cache: Cache) {
