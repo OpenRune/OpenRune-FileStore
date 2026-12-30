@@ -5,6 +5,7 @@ import dev.openrune.cache.MODELS
 import dev.openrune.cache.SPRITES
 import dev.openrune.definition.codec.FontCodec
 import dev.openrune.definition.codec.ModelCodec
+import dev.openrune.definition.codec.SpriteCodec
 import dev.openrune.definition.type.FontType
 import dev.openrune.definition.type.model.MeshDecodingOption
 import dev.openrune.definition.type.model.ModelType
@@ -16,30 +17,23 @@ class FontDecoder(private val cache: Cache) {
 
     fun loadAllFonts(): MutableMap<Int, FontType> {
         val fonts = mutableMapOf<Int, FontType>()
+        val spriteCodec = SpriteCodec()
 
         cache.archives(FONTS).forEach { archive ->
             val spriteData = cache.data(SPRITES, archive, 0, null) ?: return@forEach
-            SpriteData.decode(spriteData)
+            val sprites = spriteCodec.loadData(archive, spriteData).sprites
 
             val codec = FontCodec(
-                SpriteData.xOffsets,
-                SpriteData.yOffsets,
-                SpriteData.spriteWidths,
-                SpriteData.spriteHeights,
-                SpriteData.spritePalette,
-                SpriteData.pixels
+                IntArray(sprites.size) { sprites[it].offsetX },
+                IntArray(sprites.size) { sprites[it].offsetY },
+                IntArray(sprites.size) { sprites[it].width },
+                IntArray(sprites.size) { sprites[it].height },
+                sprites.firstOrNull()?.palette ?: intArrayOf(),
+                Array(sprites.size) { sprites[it].raster }
             )
 
             val fontData = cache.data(FONTS, archive, 0, null) ?: return@forEach
             fonts[archive] = codec.loadData(archive,fontData)
-
-            // Reset SpriteData arrays after usage
-            SpriteData.xOffsets = intArrayOf()
-            SpriteData.yOffsets = intArrayOf()
-            SpriteData.spriteWidths = intArrayOf()
-            SpriteData.spriteHeights = intArrayOf()
-            SpriteData.spritePalette = intArrayOf()
-            SpriteData.pixels = arrayOf()
         }
 
         return fonts
